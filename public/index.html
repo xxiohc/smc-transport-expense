@@ -1969,33 +1969,31 @@ async function fetchOpinet() {
   const src = document.getElementById('fuelSource')
   const code = document.getElementById('fuelTypeSelect').value
   status.textContent = '조회 중...'; status.className = 'opinet-status'
-  const targetUrl = `https://www.opinet.co.kr/api/avgAllPrice.do?code=${OPINET_KEY}&out=json`
-  const proxies = [
-    `https://proxy.cors.sh/${targetUrl}`,
-    `https://cors.sh/${targetUrl}`
-  ]
-  for (const proxy of proxies) {
-    try {
-      const ctrl = new AbortController()
-      const tid = setTimeout(() => ctrl.abort(), 8000)
-      const res = await fetch(proxy, { signal: ctrl.signal })
-      clearTimeout(tid)
-      let json
-      try { json = JSON.parse(await res.text()) } catch { continue }
-      const items = json?.RESULT?.OIL
-      if (!items) continue
-      const item = items.find(o => o.PRODCD === code)
-      if (!item) continue
-      const price = parseFloat(item.PRICE)
+
+  async function tryParse(fetchFn) {
+    const res = await fetchFn()
+    const text = await res.text()
+    let data
+    try { data = JSON.parse(text) } catch { return null }
+    const items = data?.RESULT?.OIL || data?.data?.RESULT?.OIL
+    if (!items) return null
+    const item = items.find(o => o.PRODCD === code)
+    return item ? parseFloat(item.PRICE) : null
+  }
+
+  // 1순위: 자체 서버 프록시 (CORS 없음)
+  try {
+    const price = await tryParse(() => fetch('/api/fuel-price', { signal: AbortSignal.timeout(8000) }))
+    if (price) {
       setNumVal(document.getElementById('f_fuelPrice'), price)
-      fuelConfirmed = true
-      updateFuelDisplay()
+      fuelConfirmed = true; updateFuelDisplay()
       status.textContent = `조회 성공 (${new Date().toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})})`
       status.className = 'opinet-status ok'
       src.textContent = '오피넷 자동조회'; src.className = 'opinet-status ok'
       return
-    } catch (e) { continue }
-  }
+    }
+  } catch (_) {}
+
   status.textContent = '자동조회 실패 — 직접 입력해 주세요'; status.className = 'opinet-status fail'
 }
 

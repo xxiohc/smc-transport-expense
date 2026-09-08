@@ -388,6 +388,19 @@ async function handle(req, res) {
     return res.end();
   }
 
+  async function handleFuelPrice(_req, res) {
+    const OPINET_KEY = "F260811056";
+    const url = `https://www.opinet.co.kr/api/avgAllPrice.do?code=${OPINET_KEY}&out=json`;
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!r.ok) return err(res, "오피넷 응답 오류", 502);
+      const data = await r.json();
+      return json(res, { ok: true, data });
+    } catch (e) {
+      return err(res, "오피넷 조회 실패: " + e.message, 502);
+    }
+  }
+
   try {
     if (path === "/api/login"       && method === "POST") return handleLogin(req, res);
     if (path === "/api/initial-pin" && method === "POST") return handleInitialPin(req, res);
@@ -410,6 +423,7 @@ async function handle(req, res) {
     if (mUser && method === "PUT")    return handleUpdateUser(req, res, mUser[1]);
     if (mUser && method === "DELETE") return handleDeleteUser(req, res, mUser[1]);
 
+    if (path === "/api/fuel-price"  && method === "GET")  return handleFuelPrice(req, res);
     if (!path.startsWith("/api/")) return serveStatic(res, path);
     err(res, "Not found", 404);
   } catch (e) {
