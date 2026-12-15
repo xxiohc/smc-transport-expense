@@ -103,20 +103,25 @@ async function ghFetch(path, opts = {}) {
   });
 }
 
+function dbReadError(cause) {
+  console.error("DB 읽기 실패:", cause);
+  return Object.assign(new Error("저장된 자료를 불러오지 못했습니다. 자료 보호를 위해 처리를 멈췄습니다. 잠시 후 다시 시도해 주세요."), { status: 503 });
+}
+
 async function readDb() {
   const now = Date.now();
   if (gh.cache && now - gh.cacheAt < GH_CACHE_MS) return JSON.parse(JSON.stringify(gh.cache));
   if (!ghInit()) return getDefaultDb();
   try {
     const res = await ghFetch("/contents/db.json?ref=db");
-    if (!res.ok) return getDefaultDb();
+    if (!res.ok) throw new Error(`GitHub ${res.status}`);
     const meta = await res.json();
     const content = Buffer.from(meta.content, "base64").toString("utf-8");
     gh.cache = JSON.parse(content);
     gh.cacheSha = meta.sha;
     gh.cacheAt = now;
     return JSON.parse(JSON.stringify(gh.cache));
-  } catch { return getDefaultDb(); }
+  } catch (e) { throw dbReadError(e); }
 }
 
 async function writeDb(snapshot) {
@@ -137,8 +142,10 @@ async function writeDb(snapshot) {
       branch: "db",
       sha: gh.cacheSha || undefined,
     }),
-  });
+  }).catch((e) => ({ ok: false, status: e.message }));
   if (!res.ok) {
+    gh.cache = null;
+    gh.cacheSha = null;
     console.error("writeDb failed:", res.status);
     throw new Error(`DB 저장에 실패했습니다. (GitHub ${res.status})`);
   }
@@ -402,33 +409,33 @@ async function handle(req, res) {
   }
 
   try {
-    if (path === "/api/login"       && method === "POST") return handleLogin(req, res);
-    if (path === "/api/initial-pin" && method === "POST") return handleInitialPin(req, res);
-    if (path === "/api/change-pin"  && method === "POST") return handleChangePin(req, res);
-    if (path === "/api/me"          && method === "GET")  return handleGetMe(req, res);
-    if (path === "/api/me/car"      && method === "PUT")  return handleUpdateMyCar(req, res);
-    if (path === "/api/users"       && method === "GET")  return handleGetUsers(req, res);
-    if (path === "/api/users"       && method === "POST") return handleAddUser(req, res);
+    if (path === "/api/login"       && method === "POST") return await handleLogin(req, res);
+    if (path === "/api/initial-pin" && method === "POST") return await handleInitialPin(req, res);
+    if (path === "/api/change-pin"  && method === "POST") return await handleChangePin(req, res);
+    if (path === "/api/me"          && method === "GET")  return await handleGetMe(req, res);
+    if (path === "/api/me/car"      && method === "PUT")  return await handleUpdateMyCar(req, res);
+    if (path === "/api/users"       && method === "GET")  return await handleGetUsers(req, res);
+    if (path === "/api/users"       && method === "POST") return await handleAddUser(req, res);
 
     const mResetPin = path.match(/^\/api\/users\/([^/]+)\/reset-pin$/);
-    if (mResetPin && method === "POST") return handleResetPin(req, res, mResetPin[1]);
+    if (mResetPin && method === "POST") return await handleResetPin(req, res, mResetPin[1]);
 
     const mResetCar = path.match(/^\/api\/users\/([^/]+)\/reset-car$/);
-    if (mResetCar && method === "POST") return handleResetCar(req, res, mResetCar[1]);
+    if (mResetCar && method === "POST") return await handleResetCar(req, res, mResetCar[1]);
 
     const mToggleTest = path.match(/^\/api\/users\/([^/]+)\/toggle-test$/);
-    if (mToggleTest && method === "POST") return handleToggleTest(req, res, mToggleTest[1]);
+    if (mToggleTest && method === "POST") return await handleToggleTest(req, res, mToggleTest[1]);
 
     const mUser = path.match(/^\/api\/users\/([^/]+)$/);
-    if (mUser && method === "PUT")    return handleUpdateUser(req, res, mUser[1]);
-    if (mUser && method === "DELETE") return handleDeleteUser(req, res, mUser[1]);
+    if (mUser && method === "PUT")    return await handleUpdateUser(req, res, mUser[1]);
+    if (mUser && method === "DELETE") return await handleDeleteUser(req, res, mUser[1]);
 
-    if (path === "/api/fuel-price"  && method === "GET")  return handleFuelPrice(req, res);
-    if (!path.startsWith("/api/")) return serveStatic(res, path);
+    if (path === "/api/fuel-price"  && method === "GET")  return await handleFuelPrice(req, res);
+    if (!path.startsWith("/api/")) return await serveStatic(res, path);
     err(res, "Not found", 404);
   } catch (e) {
     console.error(e);
-    err(res, "서버 오류", 500);
+    if (!res.headersSent) err(res, e.status ? e.message : "서버 오류", e.status || 500);
   }
 }
 
